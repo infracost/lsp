@@ -111,8 +111,8 @@ github.com/infracost/analytics-go v0.3.1 h1:49bQMS+POOVgOfjxnVbdrb48l82lHMMKJUUB
 github.com/infracost/analytics-go v0.3.1/go.mod h1:qcJ5rVhxMOYrsdfVvZfpOBkxgo+4RzWFg3AdyJooav4=
 github.com/infracost/cli v0.0.14-0.20261124122517-6771a36b9c34 h1:g76MFyZaNg/af95DItKjG1ScLcy5IiXR9Slz0kTriXo=
 github.com/infracost/cli v0.0.14-0.20261124122517-6771a36b9c34/go.mod h1:Ktos2auZs06+junwticSUoEFyBwbOIrhn8lCM68s6Qs=
-github.com/infracost/config v0.20.0 h1:mhsHNqAL8H8gqwWydGu5GqK8gT1bcwTDr2S78KW2whk=
-github.com/infracost/config v0.20.0/go.mod h1:D6y4UR71bjUIA0/WVeF1tyLqawbHYrwHVCVR1hdY4Vw=
+github.com/infracost/config v0.22.0 h1:KyTWFzcsrz9er8huXT1bO+3f/qOhdwMxbZUG/3/5aec=
+github.com/infracost/config v0.22.0/go.mod h1:D6y4UR71bjUIA0/WVeF1tyLqawbHYrwHVCVR1hdY4Vw=
 github.com/infracost/go-proto v1.57.1 h1:+88a97P5jfS7xF9I3cpMaWCKCrG9QEA6G1lFwTN61c4=
 github.com/infracost/go-proto v1.57.1/go.mod h1:cdOMl7oZD8nzaKqbZIyl1APEJukH5V6yVkh7lOLowgo=
 github.com/infracost/proto v1.184.0 h1:+mM3rXmS00+KpayD0Vshcz9v5GsU87wU7Lrgt6jijUg=
