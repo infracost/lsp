@@ -275,6 +275,9 @@ func TestIsSupportedFile(t *testing.T) {
 	}{
 		{"terraform file", "file:///project/main.tf", true},
 		{"terragrunt file", "file:///project/terragrunt.hcl", true},
+		{"bicep file", "file:///project/main.bicep", true},
+		{"bicep params file", "file:///project/main.bicepparam", true},
+		{"uppercase bicep extension", "file:///project/MAIN.BICEP", true},
 		{"go file", "file:///project/main.go", false},
 		{"plain text", "file:///project/notes.txt", false},
 	}
