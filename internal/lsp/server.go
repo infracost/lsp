@@ -1065,7 +1065,12 @@ func isSupportedFile(uri string) bool {
 	}
 
 	lower := strings.ToLower(uri)
-	return strings.HasSuffix(lower, ".yml") || strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".json")
+	for _, ext := range []string{".yml", ".yaml", ".json", ".bicep", ".bicepparam"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func ptrTo[T any](v T) *T {
