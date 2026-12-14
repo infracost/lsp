@@ -35,3 +35,6 @@ changelog:
       - "^docs:"
       - "^test:"
       - "^ci:"
+
+release:
+  target_commitish: "{{ .FullCommit }}"
