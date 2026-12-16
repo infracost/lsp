@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache: false
 
       # The tag stays local so goreleaser can read the version. Publishing the
       # release creates it on GitHub, on the dispatched commit.
