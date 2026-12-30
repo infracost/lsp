@@ -121,6 +121,7 @@ type Scanner struct {
 	runParamsOrgID     string
 	runParamsFetchedAt time.Time
 	runParamsTTL       time.Duration
+	runParamsVersion   int
 
 	policyDetailMu    sync.RWMutex
 	policyDetailCache map[string]dashboard.PolicyDetail
@@ -338,6 +339,7 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 		slog.Debug("fetchRunParams: using cached result", "org_id", orgID, "age", age)
 		return orgID
 	}
+	version := s.runParamsVersion
 	s.runParamsMu.RUnlock()
 
 	repoURL := vcs.GetRemoteURL(rootDir)
@@ -413,6 +415,11 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 	}
 
 	s.runParamsMu.Lock()
+	if s.runParamsVersion != version {
+		s.runParamsMu.Unlock()
+		slog.Debug("fetchRunParams: reset during fetch, discarding")
+		return params.OrganizationID
+	}
 	s.tagPolicies = tagPolicies
 	s.finopsPolicies = finopsPolicies
 	s.guardrails = guardrails
@@ -431,6 +438,15 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 
 	slog.Debug("fetchRunParams: resolved", "org_id", params.OrganizationID, "tag_policies", len(tagPolicies))
 	return params.OrganizationID
+}
+
+func (s *Scanner) ResetRunParams() {
+	s.runParamsMu.Lock()
+	defer s.runParamsMu.Unlock()
+	s.runParamsVersion++
+	s.runParamsFetchedAt = time.Time{}
+	s.runParamsOrgID = ""
+	s.repositoryID = ""
 }
 
 type OrgAndRepoIDs struct {

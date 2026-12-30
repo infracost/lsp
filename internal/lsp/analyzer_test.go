@@ -312,3 +312,23 @@ func TestTrackDiffSendsOrgAndRepoFromRunParams(t *testing.T) {
 		"type", "tag-policy",
 	}, spy.get()[0].Extra)
 }
+
+func TestResetStateClearsTheOrgAndRepoIDs(t *testing.T) {
+	dashboardServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data": {"runParameters": {"organizationId": "org-1", "repositoryId": "repo-1"}}}`))
+	}))
+	defer dashboardServer.Close()
+	tokenSource := api.NewTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "token"}))
+	projectScanner := &scanner.Scanner{
+		DashboardEndpoint: dashboardServer.URL,
+		HTTPClient:        dashboardServer.Client(),
+		TokenSource:       tokenSource,
+	}
+	require.Equal(t, "org-1", projectScanner.FetchRunParams(context.Background(), t.TempDir()))
+	srv := NewServer(projectScanner, nil, tokenSource)
+
+	srv.resetState()
+
+	assert.Empty(t, projectScanner.OrgAndRepoIDs())
+}

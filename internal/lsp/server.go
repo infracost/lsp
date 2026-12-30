@@ -965,6 +965,9 @@ func (s *Server) resetState() {
 	if workspaceScan != nil {
 		workspaceScan()
 	}
+	if s.scanner != nil {
+		s.scanner.ResetRunParams()
+	}
 }
 
 func (s *Server) getConfig() *repoconfig.Config {
