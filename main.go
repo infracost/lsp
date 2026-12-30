@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"slices"
 
+	analytics "github.com/infracost/analytics-go"
 	"github.com/owenrumney/go-lsp/server"
 
 	"github.com/infracost/lsp/internal/api"
@@ -66,11 +67,16 @@ func main() {
 
 	tokenSource := api.NewTokenSource(cfg.TokenSource)
 	httpClient, apiTransport := api.NewHTTPClient(tokenSource)
-	eventsClient := events.NewClient(httpClient, cfg.PricingEndpoint)
+	tracker := events.NewTracker(events.NewClient(httpClient, cfg.PricingEndpoint))
 
 	defer func() {
 		if r := recover(); r != nil {
-			eventsClient.Push(context.Background(), "infracost-error", "error", r, "stacktrace", string(debug.Stack()))
+			panicValue := fmt.Sprint(r)
+			stack := string(debug.Stack())
+			_ = analytics.TrackInfracostError(context.Background(), tracker, analytics.InfracostErrorProperties{
+				Error:      &panicValue,
+				Stacktrace: &stack,
+			})
 			_, _ = fmt.Fprintf(os.Stderr, "panic: %v\n\n%s\n", r, debug.Stack())
 			os.Exit(1)
 		}
@@ -100,7 +106,7 @@ func main() {
 	}
 	s.Init()
 
-	lspServer := lsp.NewServer(s, eventsClient, tokenSource)
+	lspServer := lsp.NewServer(s, tracker, tokenSource)
 	s.OnLog = lspServer.SendLog
 
 	// Always capture in-memory LSP traffic and logs so infracost/exportTrace

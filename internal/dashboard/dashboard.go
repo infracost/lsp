@@ -69,6 +69,7 @@ func (c *Client) FetchCurrentUser(ctx context.Context) (CurrentUser, error) {
 
 type RunParameters struct {
 	OrganizationID    string            `json:"organizationId"`
+	RepositoryID      string            `json:"repositoryId"`
 	RepositoryName    string            `json:"repositoryName"`
 	UsageDefaults     json.RawMessage   `json:"usageDefaults"`
 	ProductionFilters []json.RawMessage `json:"productionFilters"`
@@ -83,6 +84,7 @@ func (c *Client) RunParameters(ctx context.Context, organizationID, repoURL, bra
 	const query = `query RunParameters($repoUrl: String!, $branchName: String!) {
   runParameters(repoUrl: $repoUrl, branchName: $branchName) {
     organizationId
+    repositoryId
     repositoryName
     usageDefaults
     productionFilters

@@ -111,6 +111,7 @@ type Scanner struct {
 	productionFilters  []*event.ProductionFilter
 	usageDefaults      *event.UsageDefaults
 	aiEnabled          bool
+	repositoryID       string
 	repositoryName     string
 	configTemplate     string
 	currencyMu         sync.RWMutex
@@ -416,6 +417,7 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 	s.finopsPolicies = finopsPolicies
 	s.guardrails = guardrails
 	s.productionFilters = productionFilters
+	s.repositoryID = params.RepositoryID
 	s.repositoryName = params.RepositoryName
 	s.usageDefaults = usageDefaults
 	s.aiEnabled = pkgscanner.AIEnabled(params.FeatureFlags)
@@ -429,6 +431,12 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 
 	slog.Debug("fetchRunParams: resolved", "org_id", params.OrganizationID, "tag_policies", len(tagPolicies))
 	return params.OrganizationID
+}
+
+func (s *Scanner) RunParamsIDs() (organizationID, repositoryID string) {
+	s.runParamsMu.RLock()
+	defer s.runParamsMu.RUnlock()
+	return s.runParamsOrgID, s.repositoryID
 }
 
 type runParamsSnapshot struct {

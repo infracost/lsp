@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	analytics "github.com/infracost/analytics-go"
 	repoconfig "github.com/infracost/config"
 	"github.com/owenrumney/go-lsp/lsp"
 	"google.golang.org/grpc/codes"
@@ -419,44 +420,52 @@ func (s *Server) analyzeFullScan(uri string) {
 }
 
 func (s *Server) trackRun(ctx context.Context, result *scanner.ScanResult, elapsed time.Duration) {
-	if s.events == nil {
+	if s.tracker == nil {
 		return
 	}
 
 	var totalResources, totalSupported, totalNoPrice, totalUnsupported int
-	supportedCounts := make(map[string]int)
-	unsupportedCounts := make(map[string]int)
+	supportedTypeCounts := make(map[string]int)
+	unsupportedTypeCounts := make(map[string]int)
 
 	for _, r := range result.Resources {
 		totalResources++
 		switch {
 		case !r.IsSupported:
 			totalUnsupported++
-			unsupportedCounts[r.Type]++
+			unsupportedTypeCounts[r.Type]++
 		case r.IsFree:
 			totalNoPrice++
 		default:
 			totalSupported++
-			supportedCounts[r.Type]++
+			supportedTypeCounts[r.Type]++
 		}
 	}
 
-	go s.events.Push(context.WithoutCancel(ctx), "infracost-run",
-		"runSeconds", elapsed.Seconds(),
-		"totalResources", totalResources,
-		"totalSupportedResources", totalSupported,
-		"totalNoPriceResources", totalNoPrice,
-		"totalUnsupportedResources", totalUnsupported,
-		"supportedResourceCounts", supportedCounts,
-		"unsupportedResourceCounts", unsupportedCounts,
-	)
+	command := "lsp"
+	runSeconds := elapsed.Seconds()
+	supportedCounts := countsAsAny(supportedTypeCounts)
+	unsupportedCounts := countsAsAny(unsupportedTypeCounts)
+
+	go func() {
+		_ = analytics.TrackInfracostRun(context.WithoutCancel(ctx), s.tracker, analytics.InfracostRunProperties{
+			Command:                   &command,
+			RunSeconds:                &runSeconds,
+			TotalResources:            &totalResources,
+			TotalSupportedResources:   &totalSupported,
+			TotalNoPriceResources:     &totalNoPrice,
+			TotalUnsupportedResources: &totalUnsupported,
+			SupportedResourceCounts:   &supportedCounts,
+			UnsupportedResourceCounts: &unsupportedCounts,
+		})
+	}()
 }
 
 // trackDiff compares the new scan result against the previous result for the
 // same project and fires a "cloud-issue-fixed" event for every violation that
 // was present before but is no longer present.
 func (s *Server) trackDiff(ctx context.Context, projectName string, result *scanner.ScanResult) {
-	if s.events == nil {
+	if s.tracker == nil {
 		return
 	}
 
@@ -475,6 +484,12 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 
 	detachedCtx := context.WithoutCancel(ctx)
 
+	var orgID, repoID string
+	if s.scanner != nil {
+		orgID, repoID = s.scanner.RunParamsIDs()
+	}
+	source := analytics.CloudIssueFixedSource_Lsp
+
 	// Finops violations: keyed by (policySlug, address).
 	currentFinops := make(map[[2]string]struct{}, len(result.Violations))
 	for _, v := range result.Violations {
@@ -488,15 +503,18 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 			"policySlug", v.PolicySlug,
 			"address", v.Address,
 		)
-		go s.events.Push(detachedCtx, "cloud-issue-fixed",
-			"policyId", v.PolicyID,
-			"policySlug", v.PolicySlug,
-			"type", "finops-policy",
-			"projectName", projectName,
-			"resourceAddress", v.Address,
-			"pullRequestId", "",
-			"autoFixPullRequest", false,
-		)
+		go func() {
+			_ = analytics.TrackCloudIssueFixed(detachedCtx, s.tracker, analytics.CloudIssueFixedProperties{
+				OrgId:           orgID,
+				PolicyId:        v.PolicyID,
+				PolicySlug:      &v.PolicySlug,
+				Type:            analytics.CloudIssueFixedType_FinopsPolicy,
+				RepoId:          repoID,
+				ProjectName:     projectName,
+				ResourceAddress: v.Address,
+				Source:          &source,
+			})
+		}()
 	}
 
 	// Tag violations: keyed by (policyID, address).
@@ -512,15 +530,26 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 			"policyID", v.PolicyID,
 			"address", v.Address,
 		)
-		go s.events.Push(detachedCtx, "cloud-issue-fixed",
-			"policyId", v.PolicyID,
-			"type", "tag-policy",
-			"projectName", projectName,
-			"resourceAddress", v.Address,
-			"pullRequestId", "",
-			"autoFixPullRequest", false,
-		)
+		go func() {
+			_ = analytics.TrackCloudIssueFixed(detachedCtx, s.tracker, analytics.CloudIssueFixedProperties{
+				OrgId:           orgID,
+				PolicyId:        v.PolicyID,
+				Type:            analytics.CloudIssueFixedType_TagPolicy,
+				RepoId:          repoID,
+				ProjectName:     projectName,
+				ResourceAddress: v.Address,
+				Source:          &source,
+			})
+		}()
 	}
+}
+
+func countsAsAny(counts map[string]int) map[string]any {
+	converted := make(map[string]any, len(counts))
+	for name, count := range counts {
+		converted[name] = count
+	}
+	return converted
 }
 
 func safeLineToLSP(line int64) int {
