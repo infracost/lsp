@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	firstRepoRunParams  = `{"data": {"runParameters": {"organizationId": "org-1", "repositoryId": "repo-1"}}}`
+	firstRepoRunParams  = `{"data": {"runParameters": {"organizationId": "org-1", "repositoryId": "repo-1", "repositoryName": "acme/first", "configTemplate": "version: 0.1", "guardrails": [{"id": "g1", "name": "Monthly spend limit"}]}}}`
 	secondRepoRunParams = `{"data": {"runParameters": {"organizationId": "org-2", "repositoryId": "repo-2"}}}`
 )
 
@@ -31,7 +31,7 @@ func TestResetRunParamsRefetchesWithinTheTTL(t *testing.T) {
 	assert.Equal(t, OrgAndRepoIDs{OrganizationID: "org-2", RepositoryID: "repo-2"}, s.OrgAndRepoIDs())
 }
 
-func TestResetRunParamsLeavesIDsEmptyWhenTheRefetchFails(t *testing.T) {
+func TestResetRunParamsLeavesNothingFromThePreviousRepoWhenTheRefetchFails(t *testing.T) {
 	failing := false
 	s := newRunParamsScanner(t, func(w http.ResponseWriter) {
 		if failing {
@@ -41,12 +41,15 @@ func TestResetRunParamsLeavesIDsEmptyWhenTheRefetchFails(t *testing.T) {
 		_, _ = w.Write([]byte(firstRepoRunParams))
 	})
 	require.Equal(t, "org-1", s.FetchRunParams(context.Background(), t.TempDir()))
+	require.Equal(t, "acme/first", s.runParams.repositoryName)
+	require.Len(t, s.runParams.guardrails, 1)
+	require.NotEmpty(t, s.GetConfigTemplate())
 	failing = true
 
 	s.ResetRunParams()
 	s.FetchRunParams(context.Background(), t.TempDir())
 
-	assert.Empty(t, s.OrgAndRepoIDs())
+	assert.Empty(t, s.runParams)
 }
 
 func TestResetRunParamsDiscardsAFetchAlreadyInFlight(t *testing.T) {
@@ -58,7 +61,7 @@ func TestResetRunParamsDiscardsAFetchAlreadyInFlight(t *testing.T) {
 
 	s.FetchRunParams(context.Background(), t.TempDir())
 
-	assert.Empty(t, s.OrgAndRepoIDs())
+	assert.Empty(t, s.runParams)
 }
 
 func newRunParamsScanner(t *testing.T, respond func(w http.ResponseWriter)) *Scanner {

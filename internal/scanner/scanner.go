@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,23 +106,13 @@ type Scanner struct {
 	// (3 min per download) or a cold cache can never finish.
 	ScanTimeout time.Duration
 
-	tagPolicies        []*event.TagPolicy
-	finopsPolicies     []*event.FinopsPolicySettings
-	guardrails         []*event.Guardrail
-	productionFilters  []*event.ProductionFilter
-	usageDefaults      *event.UsageDefaults
-	aiEnabled          bool
-	repositoryID       string
-	repositoryName     string
-	configTemplate     string
-	currencyMu         sync.RWMutex
-	exchangeRateMu     sync.Mutex
-	exchangeRates      map[string]*rat.Rat
-	runParamsMu        sync.RWMutex
-	runParamsOrgID     string
-	runParamsFetchedAt time.Time
-	runParamsTTL       time.Duration
-	runParamsVersion   int
+	currencyMu       sync.RWMutex
+	exchangeRateMu   sync.Mutex
+	exchangeRates    map[string]*rat.Rat
+	runParamsMu      sync.RWMutex
+	runParams        runParamsSnapshot
+	runParamsTTL     time.Duration
+	runParamsVersion int
 
 	policyDetailMu    sync.RWMutex
 	policyDetailCache map[string]dashboard.PolicyDetail
@@ -244,7 +235,9 @@ func (s *Scanner) SetBaselineScanTimeoutSeconds(secs int) {
 }
 
 func (s *Scanner) GetConfigTemplate() string {
-	return s.configTemplate
+	s.runParamsMu.RLock()
+	defer s.runParamsMu.RUnlock()
+	return s.runParams.configTemplate
 }
 
 // EnsurePlugins installs the parser/provider plugins if they are missing.
@@ -332,9 +325,9 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 	}
 
 	s.runParamsMu.RLock()
-	if s.runParamsTTL > 0 && !s.runParamsFetchedAt.IsZero() && time.Since(s.runParamsFetchedAt) < s.runParamsTTL {
-		orgID := s.runParamsOrgID
-		age := time.Since(s.runParamsFetchedAt)
+	if s.runParamsTTL > 0 && !s.runParams.fetchedAt.IsZero() && time.Since(s.runParams.fetchedAt) < s.runParamsTTL {
+		orgID := s.runParams.organizationID
+		age := time.Since(s.runParams.fetchedAt)
 		s.runParamsMu.RUnlock()
 		slog.Debug("fetchRunParams: using cached result", "org_id", orgID, "age", age)
 		return orgID
@@ -401,9 +394,6 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 		productionFilters = append(productionFilters, &pf)
 	}
 
-	s.configTemplate = params.ConfigTemplate
-
-	s.usageDefaults = nil
 	var usageDefaults *event.UsageDefaults
 	if len(params.UsageDefaults) > 0 {
 		var ud event.UsageDefaults
@@ -420,16 +410,19 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 		slog.Debug("fetchRunParams: reset during fetch, discarding")
 		return params.OrganizationID
 	}
-	s.tagPolicies = tagPolicies
-	s.finopsPolicies = finopsPolicies
-	s.guardrails = guardrails
-	s.productionFilters = productionFilters
-	s.repositoryID = params.RepositoryID
-	s.repositoryName = params.RepositoryName
-	s.usageDefaults = usageDefaults
-	s.aiEnabled = pkgscanner.AIEnabled(params.FeatureFlags)
-	s.runParamsOrgID = params.OrganizationID
-	s.runParamsFetchedAt = time.Now()
+	s.runParams = runParamsSnapshot{
+		organizationID:    params.OrganizationID,
+		repositoryID:      params.RepositoryID,
+		repositoryName:    params.RepositoryName,
+		configTemplate:    params.ConfigTemplate,
+		usageDefaults:     usageDefaults,
+		productionFilters: productionFilters,
+		finopsPolicies:    finopsPolicies,
+		tagPolicies:       tagPolicies,
+		guardrails:        guardrails,
+		aiEnabled:         pkgscanner.AIEnabled(params.FeatureFlags),
+		fetchedAt:         time.Now(),
+	}
 	s.runParamsMu.Unlock()
 
 	if s.OnOrgID != nil {
@@ -444,9 +437,7 @@ func (s *Scanner) ResetRunParams() {
 	s.runParamsMu.Lock()
 	defer s.runParamsMu.Unlock()
 	s.runParamsVersion++
-	s.runParamsFetchedAt = time.Time{}
-	s.runParamsOrgID = ""
-	s.repositoryID = ""
+	s.runParams = runParamsSnapshot{}
 }
 
 type OrgAndRepoIDs struct {
@@ -457,13 +448,17 @@ type OrgAndRepoIDs struct {
 func (s *Scanner) OrgAndRepoIDs() OrgAndRepoIDs {
 	s.runParamsMu.RLock()
 	defer s.runParamsMu.RUnlock()
-	return OrgAndRepoIDs{OrganizationID: s.runParamsOrgID, RepositoryID: s.repositoryID}
+	return OrgAndRepoIDs{OrganizationID: s.runParams.organizationID, RepositoryID: s.runParams.repositoryID}
 }
 
 type runParamsSnapshot struct {
+	fetchedAt         time.Time
+	organizationID    string
+	repositoryID      string
+	repositoryName    string
+	configTemplate    string
 	usageDefaults     *event.UsageDefaults
 	productionFilters []*event.ProductionFilter
-	repositoryName    string
 	finopsPolicies    []*event.FinopsPolicySettings
 	tagPolicies       []*event.TagPolicy
 	guardrails        []*event.Guardrail
@@ -475,15 +470,12 @@ type runParamsSnapshot struct {
 func (s *Scanner) runParamsSnapshot() runParamsSnapshot {
 	s.runParamsMu.RLock()
 	defer s.runParamsMu.RUnlock()
-	return runParamsSnapshot{
-		usageDefaults:     s.usageDefaults,
-		productionFilters: append([]*event.ProductionFilter(nil), s.productionFilters...),
-		repositoryName:    s.repositoryName,
-		finopsPolicies:    append([]*event.FinopsPolicySettings(nil), s.finopsPolicies...),
-		tagPolicies:       append([]*event.TagPolicy(nil), s.tagPolicies...),
-		guardrails:        append([]*event.Guardrail(nil), s.guardrails...),
-		aiEnabled:         s.aiEnabled,
-	}
+	snapshot := s.runParams
+	snapshot.productionFilters = slices.Clone(snapshot.productionFilters)
+	snapshot.finopsPolicies = slices.Clone(snapshot.finopsPolicies)
+	snapshot.tagPolicies = slices.Clone(snapshot.tagPolicies)
+	snapshot.guardrails = slices.Clone(snapshot.guardrails)
+	return snapshot
 }
 
 // EvaluateGuardrails evaluates the cached guardrail configs against the
@@ -618,7 +610,7 @@ func (s *Scanner) Scan(ctx context.Context, dir string) (*ScanResult, error) {
 		return nil, fmt.Errorf("resolving path: %w", err)
 	}
 
-	cfg, err := loadOrGenerateConfig(absDir, s.configTemplate, s.PluginDir())
+	cfg, err := loadOrGenerateConfig(absDir, s.GetConfigTemplate(), s.PluginDir())
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
