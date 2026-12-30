@@ -433,10 +433,15 @@ func (s *Scanner) FetchRunParams(ctx context.Context, rootDir string) string {
 	return params.OrganizationID
 }
 
-func (s *Scanner) RunParamsIDs() (organizationID, repositoryID string) {
+type OrgAndRepoIDs struct {
+	OrganizationID string
+	RepositoryID   string
+}
+
+func (s *Scanner) OrgAndRepoIDs() OrgAndRepoIDs {
 	s.runParamsMu.RLock()
 	defer s.runParamsMu.RUnlock()
-	return s.runParamsOrgID, s.repositoryID
+	return OrgAndRepoIDs{OrganizationID: s.runParamsOrgID, RepositoryID: s.repositoryID}
 }
 
 type runParamsSnapshot struct {

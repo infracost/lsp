@@ -425,38 +425,33 @@ func (s *Server) trackRun(ctx context.Context, result *scanner.ScanResult, elaps
 	}
 
 	var totalResources, totalSupported, totalNoPrice, totalUnsupported int
-	supportedTypeCounts := make(map[string]int)
-	unsupportedTypeCounts := make(map[string]int)
+	supportedCounts := make(map[string]int)
+	unsupportedCounts := make(map[string]int)
 
 	for _, r := range result.Resources {
 		totalResources++
 		switch {
 		case !r.IsSupported:
 			totalUnsupported++
-			unsupportedTypeCounts[r.Type]++
+			unsupportedCounts[r.Type]++
 		case r.IsFree:
 			totalNoPrice++
 		default:
 			totalSupported++
-			supportedTypeCounts[r.Type]++
+			supportedCounts[r.Type]++
 		}
 	}
 
-	command := "lsp"
-	runSeconds := elapsed.Seconds()
-	supportedCounts := countsAsAny(supportedTypeCounts)
-	unsupportedCounts := countsAsAny(unsupportedTypeCounts)
-
 	go func() {
 		_ = analytics.TrackInfracostRun(context.WithoutCancel(ctx), s.tracker, analytics.InfracostRunProperties{
-			Command:                   &command,
-			RunSeconds:                &runSeconds,
+			Command:                   ptrTo("lsp"),
+			RunSeconds:                ptrTo(elapsed.Seconds()),
 			TotalResources:            &totalResources,
 			TotalSupportedResources:   &totalSupported,
 			TotalNoPriceResources:     &totalNoPrice,
 			TotalUnsupportedResources: &totalUnsupported,
-			SupportedResourceCounts:   &supportedCounts,
-			UnsupportedResourceCounts: &unsupportedCounts,
+			SupportedResourceCounts:   ptrTo(countsAsAny(supportedCounts)),
+			UnsupportedResourceCounts: ptrTo(countsAsAny(unsupportedCounts)),
 		})
 	}()
 }
@@ -484,11 +479,10 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 
 	detachedCtx := context.WithoutCancel(ctx)
 
-	var orgID, repoID string
+	var ids scanner.OrgAndRepoIDs
 	if s.scanner != nil {
-		orgID, repoID = s.scanner.RunParamsIDs()
+		ids = s.scanner.OrgAndRepoIDs()
 	}
-	source := analytics.CloudIssueFixedSource_Lsp
 
 	// Finops violations: keyed by (policySlug, address).
 	currentFinops := make(map[[2]string]struct{}, len(result.Violations))
@@ -505,14 +499,14 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 		)
 		go func() {
 			_ = analytics.TrackCloudIssueFixed(detachedCtx, s.tracker, analytics.CloudIssueFixedProperties{
-				OrgId:           orgID,
+				OrgId:           ids.OrganizationID,
 				PolicyId:        v.PolicyID,
 				PolicySlug:      &v.PolicySlug,
 				Type:            analytics.CloudIssueFixedType_FinopsPolicy,
-				RepoId:          repoID,
+				RepoId:          ids.RepositoryID,
 				ProjectName:     projectName,
 				ResourceAddress: v.Address,
-				Source:          &source,
+				Source:          ptrTo(analytics.CloudIssueFixedSource_Lsp),
 			})
 		}()
 	}
@@ -532,13 +526,13 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 		)
 		go func() {
 			_ = analytics.TrackCloudIssueFixed(detachedCtx, s.tracker, analytics.CloudIssueFixedProperties{
-				OrgId:           orgID,
+				OrgId:           ids.OrganizationID,
 				PolicyId:        v.PolicyID,
 				Type:            analytics.CloudIssueFixedType_TagPolicy,
-				RepoId:          repoID,
+				RepoId:          ids.RepositoryID,
 				ProjectName:     projectName,
 				ResourceAddress: v.Address,
-				Source:          &source,
+				Source:          ptrTo(analytics.CloudIssueFixedSource_Lsp),
 			})
 		}()
 	}
