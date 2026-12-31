@@ -29,7 +29,7 @@ func TestEvaluateGuardrails_NoGuardrails(t *testing.T) {
 
 func TestEvaluateGuardrails_TotalThresholdTriggered(t *testing.T) {
 	s := &Scanner{
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:             "g1",
 				Name:           "Monthly spend limit",
@@ -38,7 +38,7 @@ func TestEvaluateGuardrails_TotalThresholdTriggered(t *testing.T) {
 				BlockPr:        true,
 				Message:        "Cost exceeds $1000/month",
 			},
-		},
+		}},
 	}
 
 	// Past cost was below threshold, head cost is above — should trigger.
@@ -60,14 +60,14 @@ func TestEvaluateGuardrails_TotalThresholdTriggered(t *testing.T) {
 
 func TestEvaluateGuardrails_TotalThresholdNotCrossed(t *testing.T) {
 	s := &Scanner{
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:             "g1",
 				Name:           "Monthly spend limit",
 				Scope:          event.Guardrail_REPO,
 				TotalThreshold: ratProto("1000"),
 			},
-		},
+		}},
 	}
 
 	// Both past and head are above threshold — no crossing, should not trigger.
@@ -86,14 +86,14 @@ func TestEvaluateGuardrails_TotalThresholdNotCrossed(t *testing.T) {
 
 func TestEvaluateGuardrails_IncreaseThresholdTriggered(t *testing.T) {
 	s := &Scanner{
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:                "g2",
 				Name:              "Large increase",
 				Scope:             event.Guardrail_REPO,
 				IncreaseThreshold: ratProto("200"),
 			},
-		},
+		}},
 	}
 
 	projects := []goprotoevent.ProjectCostInfo{
@@ -111,7 +111,7 @@ func TestEvaluateGuardrails_IncreaseThresholdTriggered(t *testing.T) {
 
 func TestEvaluateGuardrails_DedupesGuardrails(t *testing.T) {
 	s := &Scanner{
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:             "g1",
 				Name:           "Monthly spend limit",
@@ -124,7 +124,7 @@ func TestEvaluateGuardrails_DedupesGuardrails(t *testing.T) {
 				Scope:          event.Guardrail_REPO,
 				TotalThreshold: ratProto("1000"),
 			},
-		},
+		}},
 	}
 
 	projects := []goprotoevent.ProjectCostInfo{
@@ -147,7 +147,7 @@ func TestEvaluateGuardrails_ConvertsCurrencyThresholds(t *testing.T) {
 		exchangeRates: map[string]*rat.Rat{
 			"GBP": rate,
 		},
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:                "g1",
 				Name:              "Monthly spend limit",
@@ -155,7 +155,7 @@ func TestEvaluateGuardrails_ConvertsCurrencyThresholds(t *testing.T) {
 				TotalThreshold:    ratProto("100"),
 				IncreaseThreshold: ratProto("10"),
 			},
-		},
+		}},
 	}
 
 	projects := []goprotoevent.ProjectCostInfo{
@@ -175,14 +175,14 @@ func TestEvaluateGuardrails_ConvertsCurrencyThresholds(t *testing.T) {
 
 func TestEvaluateGuardrails_MultipleProjects(t *testing.T) {
 	s := &Scanner{
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:             "g1",
 				Name:           "Repo total",
 				Scope:          event.Guardrail_REPO,
 				TotalThreshold: ratProto("1000"),
 			},
-		},
+		}},
 	}
 
 	// Two projects: combined total crosses threshold.
@@ -198,7 +198,7 @@ func TestEvaluateGuardrails_MultipleProjects(t *testing.T) {
 
 func TestEvaluateGuardrails_MultipleGuardrails(t *testing.T) {
 	s := &Scanner{
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:             "g1",
 				Name:           "Total limit",
@@ -211,7 +211,7 @@ func TestEvaluateGuardrails_MultipleGuardrails(t *testing.T) {
 				Scope:             event.Guardrail_REPO,
 				IncreaseThreshold: ratProto("50"),
 			},
-		},
+		}},
 	}
 
 	projects := []goprotoevent.ProjectCostInfo{
@@ -231,14 +231,14 @@ func TestEvaluateGuardrails_MultipleGuardrails(t *testing.T) {
 
 func TestEvaluateGuardrails_NilResourceCosts(t *testing.T) {
 	s := &Scanner{
-		guardrails: []*event.Guardrail{
+		runParams: runParamsSnapshot{guardrails: []*event.Guardrail{
 			{
 				Id:             "g1",
 				Name:           "Total limit",
 				Scope:          event.Guardrail_REPO,
 				TotalThreshold: ratProto("100"),
 			},
-		},
+		}},
 	}
 
 	// nil TotalMonthlyCost should be treated as zero without panicking.

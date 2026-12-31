@@ -2,6 +2,9 @@ package lsp
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,8 +13,10 @@ import (
 	repoconfig "github.com/infracost/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
 	"github.com/infracost/lsp/internal/api"
+	"github.com/infracost/lsp/internal/events"
 	"github.com/infracost/lsp/internal/scanner"
 )
 
@@ -153,6 +158,18 @@ func (s *spyEvents) get() []spyEvent {
 	return append([]spyEvent(nil), s.events...)
 }
 
+func TestTrackRunIdentifiesTheLanguageServer(t *testing.T) {
+	spy := &spyEvents{}
+	srv := NewServer(nil, events.NewTracker(spy), api.NewTokenSource(nil))
+
+	srv.trackRun(context.Background(), &scanner.ScanResult{}, time.Second)
+
+	require.Eventually(t, func() bool { return len(spy.get()) == 1 }, time.Second, 5*time.Millisecond)
+	result := spy.get()[0]
+	assert.Equal(t, "infracost-run", result.Name)
+	assert.Equal(t, []interface{}{"command", "lsp"}, result.Extra[:2])
+}
+
 func TestTrackDiff(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -175,7 +192,7 @@ func TestTrackDiff(t *testing.T) {
 				},
 			},
 			wantEvents: 1,
-			wantExtra:  []interface{}{"policyId", "p1", "finops-policy", "aws_instance.a"},
+			wantExtra:  []interface{}{"policyId", "p1", "finops-policy", "aws_instance.a", "source", "lsp"},
 		},
 		{
 			name: "tag violation fixed",
@@ -236,7 +253,7 @@ func TestTrackDiff(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			spy := &spyEvents{}
 			srv := NewServer(nil, nil, api.NewTokenSource(nil))
-			srv.events = spy
+			srv.tracker = events.NewTracker(spy)
 
 			if tt.prev != nil {
 				srv.setProjectResult("proj", tt.prev)
@@ -245,15 +262,73 @@ func TestTrackDiff(t *testing.T) {
 			srv.trackDiff(context.Background(), "proj", tt.current)
 			time.Sleep(50 * time.Millisecond)
 
-			events := spy.get()
-			require.Len(t, events, tt.wantEvents)
+			sent := spy.get()
+			require.Len(t, sent, tt.wantEvents)
 
 			if tt.wantEvents > 0 {
-				assert.Equal(t, "cloud-issue-fixed", events[0].Name)
+				assert.Equal(t, "cloud-issue-fixed", sent[0].Name)
 				for _, v := range tt.wantExtra {
-					assert.Contains(t, events[0].Extra, v)
+					assert.Contains(t, sent[0].Extra, v)
 				}
 			}
 		})
 	}
+}
+
+func TestTrackDiffSendsOrgAndRepoFromRunParams(t *testing.T) {
+	dashboardServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Query string `json:"query"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		assert.Contains(t, request.Query, "repositoryId")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data": {"runParameters": {"organizationId": "org-1", "repositoryId": "repo-1"}}}`))
+	}))
+	defer dashboardServer.Close()
+	tokenSource := api.NewTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "token"}))
+	projectScanner := &scanner.Scanner{
+		DashboardEndpoint: dashboardServer.URL,
+		HTTPClient:        dashboardServer.Client(),
+		TokenSource:       tokenSource,
+	}
+	require.Equal(t, "org-1", projectScanner.FetchRunParams(context.Background(), t.TempDir()))
+	spy := &spyEvents{}
+	srv := NewServer(projectScanner, events.NewTracker(spy), tokenSource)
+	srv.setProjectResult("proj", &scanner.ScanResult{
+		TagViolations: []scanner.TagViolation{{PolicyID: "tp1", Address: "aws_s3_bucket.a"}},
+	})
+
+	srv.trackDiff(context.Background(), "proj", &scanner.ScanResult{})
+
+	require.Eventually(t, func() bool { return len(spy.get()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, []interface{}{
+		"orgId", "org-1",
+		"policyId", "tp1",
+		"projectName", "proj",
+		"repoId", "repo-1",
+		"resourceAddress", "aws_s3_bucket.a",
+		"source", "lsp",
+		"type", "tag-policy",
+	}, spy.get()[0].Extra)
+}
+
+func TestResetStateClearsTheOrgAndRepoIDs(t *testing.T) {
+	dashboardServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data": {"runParameters": {"organizationId": "org-1", "repositoryId": "repo-1"}}}`))
+	}))
+	defer dashboardServer.Close()
+	tokenSource := api.NewTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "token"}))
+	projectScanner := &scanner.Scanner{
+		DashboardEndpoint: dashboardServer.URL,
+		HTTPClient:        dashboardServer.Client(),
+		TokenSource:       tokenSource,
+	}
+	require.Equal(t, "org-1", projectScanner.FetchRunParams(context.Background(), t.TempDir()))
+	srv := NewServer(projectScanner, nil, tokenSource)
+
+	srv.resetState()
+
+	assert.Empty(t, projectScanner.OrgAndRepoIDs())
 }

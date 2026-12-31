@@ -17,6 +17,7 @@ import (
 	"github.com/owenrumney/go-lsp/lsp"
 	"github.com/owenrumney/go-lsp/server"
 
+	analytics "github.com/infracost/analytics-go"
 	repoconfig "github.com/infracost/config"
 	goprotoevent "github.com/infracost/go-proto/pkg/event"
 	"github.com/infracost/go-proto/pkg/rat"
@@ -67,7 +68,7 @@ var isWindows = runtime.GOOS == "windows"
 
 type Server struct {
 	scanner     *scanner.Scanner
-	events      events.Client
+	tracker     analytics.AnalyticsClient
 	tokenSource *api.TokenSource
 	client      *server.Client
 	srv         *server.Server
@@ -119,7 +120,7 @@ type Server struct {
 	loginCancel     context.CancelFunc
 }
 
-func NewServer(s *scanner.Scanner, eventsClient events.Client, ts *api.TokenSource) *Server {
+func NewServer(s *scanner.Scanner, tracker analytics.AnalyticsClient, ts *api.TokenSource) *Server {
 	ignores, err := ignore.NewStore()
 	if err != nil {
 		slog.Warn("failed to load ignore store", "error", err)
@@ -127,7 +128,7 @@ func NewServer(s *scanner.Scanner, eventsClient events.Client, ts *api.TokenSour
 
 	return &Server{
 		scanner:              s,
-		events:               eventsClient,
+		tracker:              tracker,
 		tokenSource:          ts,
 		ignores:              ignores,
 		projectResults:       make(map[string]*scanner.ScanResult),
@@ -963,6 +964,9 @@ func (s *Server) resetState() {
 
 	if workspaceScan != nil {
 		workspaceScan()
+	}
+	if s.scanner != nil {
+		s.scanner.ResetRunParams()
 	}
 }
 

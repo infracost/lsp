@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	analytics "github.com/infracost/analytics-go"
 	repoconfig "github.com/infracost/config"
 	"github.com/owenrumney/go-lsp/lsp"
 	"google.golang.org/grpc/codes"
@@ -419,7 +420,7 @@ func (s *Server) analyzeFullScan(uri string) {
 }
 
 func (s *Server) trackRun(ctx context.Context, result *scanner.ScanResult, elapsed time.Duration) {
-	if s.events == nil {
+	if s.tracker == nil {
 		return
 	}
 
@@ -441,22 +442,25 @@ func (s *Server) trackRun(ctx context.Context, result *scanner.ScanResult, elaps
 		}
 	}
 
-	go s.events.Push(context.WithoutCancel(ctx), "infracost-run",
-		"runSeconds", elapsed.Seconds(),
-		"totalResources", totalResources,
-		"totalSupportedResources", totalSupported,
-		"totalNoPriceResources", totalNoPrice,
-		"totalUnsupportedResources", totalUnsupported,
-		"supportedResourceCounts", supportedCounts,
-		"unsupportedResourceCounts", unsupportedCounts,
-	)
+	go func() {
+		_ = analytics.TrackInfracostRun(context.WithoutCancel(ctx), s.tracker, analytics.InfracostRunProperties{
+			Command:                   ptrTo("lsp"),
+			RunSeconds:                ptrTo(elapsed.Seconds()),
+			TotalResources:            &totalResources,
+			TotalSupportedResources:   &totalSupported,
+			TotalNoPriceResources:     &totalNoPrice,
+			TotalUnsupportedResources: &totalUnsupported,
+			SupportedResourceCounts:   ptrTo(countsAsAny(supportedCounts)),
+			UnsupportedResourceCounts: ptrTo(countsAsAny(unsupportedCounts)),
+		})
+	}()
 }
 
 // trackDiff compares the new scan result against the previous result for the
 // same project and fires a "cloud-issue-fixed" event for every violation that
 // was present before but is no longer present.
 func (s *Server) trackDiff(ctx context.Context, projectName string, result *scanner.ScanResult) {
-	if s.events == nil {
+	if s.tracker == nil {
 		return
 	}
 
@@ -475,6 +479,11 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 
 	detachedCtx := context.WithoutCancel(ctx)
 
+	var ids scanner.OrgAndRepoIDs
+	if s.scanner != nil {
+		ids = s.scanner.OrgAndRepoIDs()
+	}
+
 	// Finops violations: keyed by (policySlug, address).
 	currentFinops := make(map[[2]string]struct{}, len(result.Violations))
 	for _, v := range result.Violations {
@@ -488,15 +497,18 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 			"policySlug", v.PolicySlug,
 			"address", v.Address,
 		)
-		go s.events.Push(detachedCtx, "cloud-issue-fixed",
-			"policyId", v.PolicyID,
-			"policySlug", v.PolicySlug,
-			"type", "finops-policy",
-			"projectName", projectName,
-			"resourceAddress", v.Address,
-			"pullRequestId", "",
-			"autoFixPullRequest", false,
-		)
+		go func() {
+			_ = analytics.TrackCloudIssueFixed(detachedCtx, s.tracker, analytics.CloudIssueFixedProperties{
+				OrgId:           ids.OrganizationID,
+				PolicyId:        v.PolicyID,
+				PolicySlug:      &v.PolicySlug,
+				Type:            analytics.CloudIssueFixedType_FinopsPolicy,
+				RepoId:          ids.RepositoryID,
+				ProjectName:     projectName,
+				ResourceAddress: v.Address,
+				Source:          ptrTo(analytics.CloudIssueFixedSource_Lsp),
+			})
+		}()
 	}
 
 	// Tag violations: keyed by (policyID, address).
@@ -512,15 +524,26 @@ func (s *Server) trackDiff(ctx context.Context, projectName string, result *scan
 			"policyID", v.PolicyID,
 			"address", v.Address,
 		)
-		go s.events.Push(detachedCtx, "cloud-issue-fixed",
-			"policyId", v.PolicyID,
-			"type", "tag-policy",
-			"projectName", projectName,
-			"resourceAddress", v.Address,
-			"pullRequestId", "",
-			"autoFixPullRequest", false,
-		)
+		go func() {
+			_ = analytics.TrackCloudIssueFixed(detachedCtx, s.tracker, analytics.CloudIssueFixedProperties{
+				OrgId:           ids.OrganizationID,
+				PolicyId:        v.PolicyID,
+				Type:            analytics.CloudIssueFixedType_TagPolicy,
+				RepoId:          ids.RepositoryID,
+				ProjectName:     projectName,
+				ResourceAddress: v.Address,
+				Source:          ptrTo(analytics.CloudIssueFixedSource_Lsp),
+			})
+		}()
 	}
+}
+
+func countsAsAny(counts map[string]int) map[string]any {
+	converted := make(map[string]any, len(counts))
+	for name, count := range counts {
+		converted[name] = count
+	}
+	return converted
 }
 
 func safeLineToLSP(line int64) int {
